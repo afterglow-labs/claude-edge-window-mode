@@ -47,6 +47,7 @@ param(
     [string]$OutputPath,
     [int]$WindowWidth = 500,
     [int]$WindowHeight = 768,
+    [switch]$HideRiskBanner,
     [switch]$Force
 )
 
@@ -199,6 +200,36 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
 
     $sw = $sw + $payload
     [IO.File]::WriteAllText($swPath, $sw)
+
+    # --- 6b. Optionally hide the HIGH RISK banner (sidepanel) --------------------
+    # That banner is not a per-session danger classifier — it renders purely from
+    #   if ("skip_all_permission_checks" === permissionMode && !warningDismissed)
+    # i.e. a settings boolean. This makes the render branch dead so it never shows.
+    if ($HideRiskBanner) {
+        $spFiles = @(Get-ChildItem (Join-Path $OutputPath 'assets') -Filter 'sidepanel-*.js')
+        if ($spFiles.Count -ne 1) {
+            Write-Host "WARNING: expected one assets\sidepanel-*.js, found $($spFiles.Count); skipping -HideRiskBanner." -ForegroundColor Yellow
+        }
+        else {
+            $spPath = $spFiles[0].FullName
+            $sp = [IO.File]::ReadAllText($spPath)
+            if ($sp.Contains('AGW_HIDE_RISK')) {
+                Write-Host "HIGH RISK banner already hidden."
+            }
+            else {
+                $anchor = 'if("highRisk"==='
+                $hits = ([regex]::Matches($sp, [regex]::Escape($anchor))).Count
+                if ($hits -ne 1) {
+                    Write-Host "WARNING: risk-banner anchor matched $hits times (expected 1); skipping to avoid breakage. See MANUAL.md." -ForegroundColor Yellow
+                }
+                else {
+                    $sp = $sp.Replace($anchor, 'if(!1/*AGW_HIDE_RISK*/&&"highRisk"===')
+                    [IO.File]::WriteAllText($spPath, $sp)
+                    Write-Host "HIGH RISK banner hidden (sidepanel)." -ForegroundColor Green
+                }
+            }
+        }
+    }
 
     # --- 7. Done ------------------------------------------------------------------
 

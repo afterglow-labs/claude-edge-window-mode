@@ -65,7 +65,18 @@ Sign in and connect as usual. Tip: [PowerToys](https://learn.microsoft.com/en-us
 | `-SourcePath` | (download) | Patch a local extracted extension folder instead of downloading |
 | `-OutputPath` | `%LOCALAPPDATA%\claude-edge-window-mode\<version>` | Where to write the patched copy |
 | `-WindowWidth` / `-WindowHeight` | 500 × 768 | Popup window size |
+| `-HideRiskBanner` | off | Suppress the persistent "HIGH RISK" banner in skip-permissions mode (see below) |
 | `-Force` | off | Overwrite an existing output folder |
+
+### `-HideRiskBanner` (optional)
+
+When you run the extension in skip-all-permissions mode, it shows a persistent
+**HIGH RISK** banner that eats vertical space and re-appears on every new session.
+It is *not* a per-session danger classifier — it renders purely from a settings
+check (`permissionMode === "skip_all_permission_checks" && !warningDismissed`), so
+hiding it removes only the static nag, not any real-time safety signal. This flag is
+**off by default**; a clone won't silently lose the warning unless you ask for it.
+Only use it if you understand and accept what skip-permissions mode does.
 
 ## What the patch does
 
