@@ -3,7 +3,7 @@
 // worker reads the same key on each toolbar-icon click. No Anthropic code here.
 
 const KEY = 'agwSettings';
-const DEFAULTS = { mode: 'window', windowWidth: 500, windowHeight: 768, hideRiskBanner: false };
+const DEFAULTS = { mode: 'sidebar', windowWidth: 500, windowHeight: 768, hideRiskBanner: false };
 
 const $ = (id) => document.getElementById(id);
 

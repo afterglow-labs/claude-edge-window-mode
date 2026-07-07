@@ -209,25 +209,29 @@ try {
 
         $payload = @'
 
-/*__MARKER__ v1 - settings-page patch for Microsoft Edge (anthropics/claude-code#30873).
+/*__MARKER__ v2 - settings-page patch for Microsoft Edge (anthropics/claude-code#30873).
   Applied locally by patch.ps1. Adds a runtime settings page (right-click the Claude
   icon) toggling window vs. persistent side panel, window size, and the HIGH RISK
-  banner. Preferences live in chrome.storage.local under "agwSettings".*/
+  banner. Prefs live in chrome.storage.local under "agwSettings". The click handler is
+  SYNCHRONOUS: sidePanel.open() must run inside the user gesture, and awaiting storage
+  first would consume the gesture. So the mode/size/banner are cached in memory and
+  refreshed via storage.onChanged. Default mode is the docked side panel.*/
 try{if(chrome.sidePanel&&chrome.sidePanel.setPanelBehavior){chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:!1}).catch(function(){})}}catch(_e){}
-chrome.action.onClicked.addListener(async function(__tab){
+var __agwMode="sidebar",__agwBanner=!1,__agwW=500,__agwH=768;
+function __agwLoad(){try{chrome.storage.local.get("agwSettings").then(function(r){var s=r.agwSettings||{};__agwMode=(s.mode==="window")?"window":"sidebar";__agwBanner=!!s.hideRiskBanner;__agwW=s.windowWidth||500;__agwH=s.windowHeight||768}).catch(function(){})}catch(_e){}}
+__agwLoad();
+try{chrome.runtime.onStartup.addListener(__agwLoad)}catch(_e){}
+try{chrome.storage.onChanged.addListener(function(__c,__a){if(__a==="local"&&__c&&__c.agwSettings)__agwLoad()})}catch(_e){}
+async function __agwGroup(__t){__GROUPING__}
+chrome.action.onClicked.addListener(function(__tab){
   var __t=__tab&&__tab.id; if(!__t) return;
-  var __s={}; try{__s=(await chrome.storage.local.get("agwSettings")).agwSettings||{}}catch(_e){}
-  var __bf=__s.hideRiskBanner?"&agwHideBanner=1":"";
-  try{
-    __GROUPING__
-    if(__s.mode==="sidebar"){
-      await chrome.sidePanel.setOptions({path:"sidepanel.html?tabId="+encodeURIComponent(__t)+__bf,enabled:!0});
-      await chrome.sidePanel.open({tabId:__t});
-    }else{
-      await __SETTER__(__KEYS__.TARGET_TAB_ID,__t);
-      await chrome.windows.create({url:chrome.runtime.getURL("sidepanel.html?mode=window"+__bf),type:"popup",width:(__s.windowWidth||500),height:(__s.windowHeight||768),focused:!0});
-    }
-  }catch(__e){console.error("[claude-edge-window-mode]",__e)}
+  var __bf=__agwBanner?"&agwHideBanner=1":"";
+  if(__agwMode==="sidebar"){
+    try{chrome.sidePanel.setOptions({path:"sidepanel.html?tabId="+encodeURIComponent(__t)+__bf,enabled:!0});chrome.sidePanel.open({tabId:__t})}catch(__e){console.error("[claude-edge-window-mode]",__e)}
+    Promise.resolve().then(function(){return __agwGroup(__t)}).catch(function(){});
+  }else{
+    (async function(){try{await __agwGroup(__t);await __SETTER__(__KEYS__.TARGET_TAB_ID,__t);await chrome.windows.create({url:chrome.runtime.getURL("sidepanel.html?mode=window"+__bf),type:"popup",width:__agwW,height:__agwH,focused:!0})}catch(__e){console.error("[claude-edge-window-mode]",__e)}})();
+  }
 });
 function __agwMenu(){try{chrome.contextMenus.removeAll(function(){chrome.contextMenus.create({id:"agw-settings",title:"Claude on Edge settings",contexts:["action"]})})}catch(_e){}}
 try{chrome.runtime.onInstalled.addListener(__agwMenu)}catch(_e){}
