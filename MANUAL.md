@@ -132,3 +132,19 @@ the tab you clicked from.
   wrong handler; the stock side-panel path is still registered.
 - Window opens but shows "no tab connected" — the `TARGET_TAB_ID` write isn't happening;
   re-check the setter/namespace aliases from step 1.
+
+---
+
+# Settings-page mode
+
+This one is really a script job — it adds two files (`agw-settings.html` + `agw-settings.js`),
+a `contextMenus` manifest permission, a unified click handler, and a context-menu item,
+which is impractical to do by hand. Run `./patch.ps1 -SettingsPage` from a full clone.
+
+In short it: neutralizes the stock click handler; appends a handler that reads `agwSettings`
+from `chrome.storage.local` and opens a window (`sidepanel.html?mode=window`) or a global
+side panel (`setOptions({path, enabled})` + `open`) per the stored `mode`; adds a
+`contextMenus` item that opens `agw-settings.html`; and inserts `"contextMenus"` into the
+manifest `permissions`. The HIGH RISK banner (removed upstream ~v1.0.80) is gated on an
+`agwHideBanner` URL param when present. See the `if ($SettingsPage)` block in `patch.ps1`
+for the exact injected code.

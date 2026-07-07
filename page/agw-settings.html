@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude on Edge — Settings</title>
+  <style>
+    :root {
+      --bg: #f5f4ee; --card: #ffffff; --ink: #1f1e1c; --muted: #6b6a63;
+      --line: #e3e1d7; --accent: #c9682e; --accent-ink: #ffffff;
+      --field: #ffffff; --ok: #2e7d43;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1a1917; --card: #232220; --ink: #eceae2; --muted: #a3a196;
+        --line: #34322d; --accent: #e08b52; --accent-ink: #1a1917;
+        --field: #2b2a27; --ok: #6fce8a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+      font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+      display: flex; justify-content: center; align-items: flex-start; padding: 40px 20px;
+    }
+    main {
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      width: 100%; max-width: 440px; padding: 28px; box-shadow: 0 8px 30px rgba(0,0,0,.08);
+    }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+    .sub { color: var(--muted); font-size: 13px; margin: 2px 0 22px; }
+    fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 18px; padding: 14px 16px; }
+    legend { padding: 0 6px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+    label.opt { display: flex; align-items: center; gap: 10px; padding: 7px 0; cursor: pointer; }
+    label.opt small { color: var(--muted); }
+    .row { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; flex-wrap: wrap; }
+    .row .lbl { color: var(--muted); font-size: 13px; }
+    input[type="number"] {
+      width: 74px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--field); color: var(--ink); font: inherit;
+    }
+    input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+    .check { display: flex; align-items: center; gap: 10px; margin: 0 0 22px; cursor: pointer; }
+    .actions { display: flex; align-items: center; gap: 14px; }
+    button {
+      background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 9px;
+      padding: 10px 20px; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    button:hover { filter: brightness(1.05); }
+    #status { color: var(--ok); font-size: 13px; opacity: 0; transition: opacity .15s; }
+    #status.show { opacity: 1; }
+    .note { color: var(--muted); font-size: 12px; margin: 16px 0 0; line-height: 1.45; }
+    .dim { opacity: .5; transition: opacity .15s; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Claude on Edge</h1>
+    <p class="sub">tab-switch fix &middot; settings <span id="ver"></span></p>
+
+    <fieldset>
+      <legend>Open Claude as</legend>
+      <label class="opt"><input type="radio" name="mode" value="sidebar"> Docked side panel <small>&mdash; stays open across tabs</small></label>
+      <label class="opt"><input type="radio" name="mode" value="window"> Its own window <small>&mdash; detached, parallel sessions</small></label>
+    </fieldset>
+
+    <div class="row" id="sizeRow">
+      <span class="lbl">Window size</span>
+      <input type="number" id="w" min="200" max="3000" step="10"> <span class="lbl">&times;</span>
+      <input type="number" id="h" min="200" max="3000" step="10">
+    </div>
+
+    <label class="check"><input type="checkbox" id="hideBanner"> Hide the &ldquo;HIGH RISK&rdquo; banner</label>
+
+    <div class="actions">
+      <button id="save">Save</button>
+      <span id="status">Saved &check;</span>
+    </div>
+
+    <p class="note">Changes apply the next time you click the Claude toolbar icon. This settings
+    page is added by the Claude&nbsp;on&nbsp;Edge patch and does not replace the extension&rsquo;s own options page.</p>
+  </main>
+  <script src="agw-settings.js"></script>
+</body>
+</html>

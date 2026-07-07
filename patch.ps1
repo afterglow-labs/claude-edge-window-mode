@@ -39,6 +39,13 @@
   Size of the Claude popup window in window mode. Default 500x768. Ignored with
   -SidebarPersist.
 
+.PARAMETER SettingsPage
+  Build the runtime settings-page variant: adds a settings page (reachable by
+  right-clicking the Claude icon) that toggles window vs. docked side panel, window
+  size, and the HIGH RISK banner live, storing prefs in chrome.storage.local. Requires
+  running from a full clone (uses page\agw-settings.*). Makes -SidebarPersist and
+  -HideRiskBanner runtime-configurable instead of baked in at patch time.
+
 .PARAMETER SidebarPersist
   Use sidebar-persist mode instead of window mode: keep the native docked side panel
   but stop Edge from closing it on tab switch.
@@ -53,6 +60,7 @@
 .EXAMPLE
   ./patch.ps1
   ./patch.ps1 -SidebarPersist
+  ./patch.ps1 -SettingsPage
   ./patch.ps1 -SourcePath "C:\path\to\extracted\extension"
   ./patch.ps1 -WindowWidth 560 -WindowHeight 900 -HideRiskBanner -Force
 #>
@@ -62,6 +70,7 @@ param(
     [string]$OutputPath,
     [int]$WindowWidth = 500,
     [int]$WindowHeight = 768,
+    [switch]$SettingsPage,
     [switch]$SidebarPersist,
     [switch]$HideRiskBanner,
     [switch]$Force
@@ -69,7 +78,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ExtensionId = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'
-$Marker = if ($SidebarPersist) { 'AGW_SIDEBAR_PERSIST' } else { 'AGW_EDGE_WINDOW_MODE' }
+$Marker = if ($SettingsPage) { 'AGW_SETTINGS' } elseif ($SidebarPersist) { 'AGW_SIDEBAR_PERSIST' } else { 'AGW_EDGE_WINDOW_MODE' }
 
 function Fail($msg) {
     Write-Host ""
@@ -153,7 +162,122 @@ try {
         exit 0
     }
 
-    if ($SidebarPersist) {
+    if ($SettingsPage) {
+        # --- Settings-page mode: runtime-configurable window/sidebar + options UI -
+        # Adds a settings page (right-click the Claude icon) whose prefs live in
+        # chrome.storage.local ("agwSettings"). A unified action handler reads them on
+        # each click and opens Claude as a window or a persistent (globally-enabled)
+        # side panel. The HIGH RISK banner obeys an agwHideBanner URL param, so the
+        # toggle is race-free (no async storage read before the sync render check).
+
+        # Discover minified aliases (same sources as window mode).
+        $m = [regex]::Match($sw, 'await\s+([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*)\.TARGET_TAB_ID\s*,')
+        if (-not $m.Success) { $m = [regex]::Match($sw, '([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*)\.TARGET_TAB_ID\s*,') }
+        if (-not $m.Success) { Fail "Could not find the TARGET_TAB_ID setter call in the service worker." }
+        $setter = $m.Groups[1].Value
+        $keys = $m.Groups[2].Value
+        Write-Host "Discovered aliases: storage setter '$setter', keys namespace '$keys'"
+
+        $groupAlias = $null
+        $gm = [regex]::Matches($sw, '([A-Za-z_$][\w$]*)\.findGroupByTab') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+        if (@($gm).Count -eq 1) {
+            $groupAlias = @($gm)[0]
+            Write-Host "Discovered aliases: tab-group manager '$groupAlias'"
+        }
+        else {
+            Write-Host "WARNING: tab-group manager not uniquely identified; tab-grouping skipped (cosmetic)." -ForegroundColor Yellow
+        }
+
+        # The settings page files must sit next to patch.ps1.
+        $pgHtml = Join-Path $PSScriptRoot 'page\agw-settings.html'
+        $pgJs = Join-Path $PSScriptRoot 'page\agw-settings.js'
+        if (-not (Test-Path $pgHtml) -or -not (Test-Path $pgJs)) {
+            Fail "Settings page files not found (expected page\agw-settings.html and page\agw-settings.js next to patch.ps1). Run from a full clone of the repo."
+        }
+
+        # Neutralize the stock action-click handler; we register our own unified one.
+        $needle = 'chrome.action.onClicked.addListener('
+        $cnt = ([regex]::Matches($sw, [regex]::Escape($needle))).Count
+        if ($cnt -lt 1) { Fail "Could not find chrome.action.onClicked.addListener in the service worker." }
+        $sw = $sw.Replace($needle, '((__agwOriginalHandler)=>{})(')
+
+        $grp = ''
+        if ($groupAlias) {
+            $grp = 'try{await GRP.initialize(!0);var __g=await GRP.findGroupByTab(__t);if(__g){if(__g.isUnmanaged&&GRP.adoptOrphanedGroup){try{await GRP.adoptOrphanedGroup(__t,__g.chromeGroupId)}catch(_e){}}}else{try{await GRP.createGroup(__t)}catch(_e){}}}catch(_e){}'.Replace('GRP', $groupAlias)
+        }
+
+        $payload = @'
+
+/*__MARKER__ v1 - settings-page patch for Microsoft Edge (anthropics/claude-code#30873).
+  Applied locally by patch.ps1. Adds a runtime settings page (right-click the Claude
+  icon) toggling window vs. persistent side panel, window size, and the HIGH RISK
+  banner. Preferences live in chrome.storage.local under "agwSettings".*/
+try{if(chrome.sidePanel&&chrome.sidePanel.setPanelBehavior){chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:!1}).catch(function(){})}}catch(_e){}
+chrome.action.onClicked.addListener(async function(__tab){
+  var __t=__tab&&__tab.id; if(!__t) return;
+  var __s={}; try{__s=(await chrome.storage.local.get("agwSettings")).agwSettings||{}}catch(_e){}
+  var __bf=__s.hideRiskBanner?"&agwHideBanner=1":"";
+  try{
+    __GROUPING__
+    if(__s.mode==="sidebar"){
+      await chrome.sidePanel.setOptions({path:"sidepanel.html?tabId="+encodeURIComponent(__t)+__bf,enabled:!0});
+      await chrome.sidePanel.open({tabId:__t});
+    }else{
+      await __SETTER__(__KEYS__.TARGET_TAB_ID,__t);
+      await chrome.windows.create({url:chrome.runtime.getURL("sidepanel.html?mode=window"+__bf),type:"popup",width:(__s.windowWidth||500),height:(__s.windowHeight||768),focused:!0});
+    }
+  }catch(__e){console.error("[claude-edge-window-mode]",__e)}
+});
+function __agwMenu(){try{chrome.contextMenus.removeAll(function(){chrome.contextMenus.create({id:"agw-settings",title:"Claude on Edge settings",contexts:["action"]})})}catch(_e){}}
+try{chrome.runtime.onInstalled.addListener(__agwMenu)}catch(_e){}
+try{chrome.runtime.onStartup.addListener(__agwMenu)}catch(_e){}
+__agwMenu();
+try{chrome.contextMenus.onClicked.addListener(function(__i){if(__i.menuItemId==="agw-settings"){chrome.tabs.create({url:chrome.runtime.getURL("agw-settings.html")})}})}catch(_e){}
+'@
+        $payload = $payload.Replace('__MARKER__', $Marker).Replace('__GROUPING__', $grp).Replace('__SETTER__', $setter).Replace('__KEYS__', $keys)
+        $sw = $sw + $payload
+        [IO.File]::WriteAllText($swPath, $sw)
+
+        # Copy the settings page into the extension root.
+        Copy-Item $pgHtml (Join-Path $OutputPath 'agw-settings.html') -Force
+        Copy-Item $pgJs (Join-Path $OutputPath 'agw-settings.js') -Force
+        Write-Host "Added agw-settings.html + agw-settings.js"
+
+        # Add the contextMenus permission to the manifest.
+        $mfPath = Join-Path $OutputPath 'manifest.json'
+        $mf = [IO.File]::ReadAllText($mfPath)
+        if ($mf -notmatch '"contextMenus"') {
+            $mf2 = [regex]::Replace($mf, '("permissions"\s*:\s*\[\s*)', '${1}"contextMenus", ', 1)
+            if ($mf2 -eq $mf) { Fail "Could not add the contextMenus permission to manifest.json." }
+            [IO.File]::WriteAllText($mfPath, $mf2)
+            Write-Host "Added contextMenus permission to manifest.json"
+        }
+
+        # Wire the HIGH RISK banner to the agwHideBanner URL param (race-free toggle).
+        $spFiles = @(Get-ChildItem (Join-Path $OutputPath 'assets') -Filter 'sidepanel-*.js')
+        if ($spFiles.Count -eq 1) {
+            $spPath = $spFiles[0].FullName
+            $sp = [IO.File]::ReadAllText($spPath)
+            $anchor = 'if("highRisk"==='
+            $hits = ([regex]::Matches($sp, [regex]::Escape($anchor))).Count
+            if ($hits -eq 1) {
+                $sp = $sp.Replace($anchor, 'if(!new URLSearchParams(location.search).has("agwHideBanner")/*AGW_HIDE_RISK*/&&"highRisk"===')
+                [IO.File]::WriteAllText($spPath, $sp)
+                Write-Host "Wired the HIGH RISK banner to the settings toggle."
+            }
+            elseif ($hits -eq 0) {
+                Write-Host "No HIGH RISK banner in this version (removed upstream around 1.0.80); banner toggle is inactive, nothing to hide."
+            }
+            else {
+                Write-Host "WARNING: banner anchor matched $hits times (expected 1); banner toggle left inactive." -ForegroundColor Yellow
+            }
+        }
+        else {
+            Write-Host "WARNING: sidepanel bundle not found; banner toggle inactive." -ForegroundColor Yellow
+        }
+    }
+    elseif ($SidebarPersist) {
         # --- Sidebar-persist mode (alternative to the default window mode) -------
         # Edge closes the side panel on tab switch because the extension enables it
         # per-tab:
@@ -244,7 +368,7 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
     # That banner is not a per-session danger classifier — it renders purely from
     #   if ("skip_all_permission_checks" === permissionMode && !warningDismissed)
     # i.e. a settings boolean. This makes the render branch dead so it never shows.
-    if ($HideRiskBanner) {
+    if ($HideRiskBanner -and -not $SettingsPage) {
         $spFiles = @(Get-ChildItem (Join-Path $OutputPath 'assets') -Filter 'sidepanel-*.js')
         if ($spFiles.Count -ne 1) {
             Write-Host "WARNING: expected one assets\sidepanel-*.js, found $($spFiles.Count); skipping -HideRiskBanner." -ForegroundColor Yellow
@@ -276,14 +400,18 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
     Write-Host "Patched successfully." -ForegroundColor Green
     Write-Host ""
     Write-Host "  Extension version : $version"
-    Write-Host "  Mode              : $(if ($SidebarPersist) { 'sidebar-persist' } else { 'window' })"
+    Write-Host "  Mode              : $(if ($SettingsPage) { 'settings-page' } elseif ($SidebarPersist) { 'sidebar-persist' } else { 'window' })"
     Write-Host "  Load-unpacked dir : $OutputPath"
     Write-Host ""
     Write-Host "Next steps in Edge:"
     Write-Host "  1. Open edge://extensions and enable Developer mode."
     Write-Host "  2. Disable (or remove) the store-installed Claude extension."
     Write-Host "  3. Click 'Load unpacked' and select the folder above."
-    if ($SidebarPersist) {
+    if ($SettingsPage) {
+        Write-Host "  4. Click the Claude icon to open Claude; RIGHT-click it and choose"
+        Write-Host "     'Claude on Edge settings' to switch window / docked-panel modes anytime."
+    }
+    elseif ($SidebarPersist) {
         Write-Host "  4. Click the Claude toolbar icon: the side panel opens and now stays open"
         Write-Host "     across tab switches and new tabs (it stays bound to its original tab)."
     }

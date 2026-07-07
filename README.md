@@ -4,7 +4,8 @@ Unofficial workaround for [anthropics/claude-code#30873](https://github.com/anth
 in Microsoft Edge, the **Claude in Chrome** extension's side panel closes every time you
 switch or open a tab, killing your session and conversation history.
 
-The patcher offers **two fixes** — pick whichever you prefer:
+The patcher offers three fixes — the first two are static (chosen at patch time); the
+third adds a UI to switch between them:
 
 - **Window mode (default):** the toolbar icon opens Claude in its own persistent
   window instead of the side panel. Detached, always visible, survives tab switches and
@@ -12,8 +13,14 @@ The patcher offers **two fixes** — pick whichever you prefer:
 - **Sidebar-persist mode (`-SidebarPersist`):** keeps the native docked side panel but
   stops Edge from closing it on tab switch. The session stays bound to the tab you opened
   it on.
+- **Settings page (`-SettingsPage`):** adds a small settings page — reachable by
+  right-clicking the Claude icon — that switches between the two modes live, sets the
+  window size, and toggles the legacy HIGH RISK banner. Patch once, change your mind in
+  the UI.
 
-![status](https://img.shields.io/badge/status-working%20on%20v1.0.79-brightgreen)
+<p align="center"><img src="docs/settings-page.png" alt="Claude on Edge settings page" width="380"></p>
+
+![status](https://img.shields.io/badge/status-working%20on%20v1.0.80-brightgreen)
 
 ## Why a patch instead of a PR
 
@@ -54,6 +61,8 @@ cd claude-edge-window-mode
 ```
 
 Add `-SidebarPersist` for the docked-panel fix instead of a window: `./patch.ps1 -SidebarPersist`.
+Or `-SettingsPage` for a UI that switches modes on the fly (right-click the Claude icon
+after loading): `./patch.ps1 -SettingsPage`.
 
 The script:
 
@@ -80,6 +89,7 @@ Sign in and connect as usual. Tip: [PowerToys](https://learn.microsoft.com/en-us
 | `-SourcePath` | (download) | Patch a local extracted extension folder instead of downloading |
 | `-OutputPath` | `%LOCALAPPDATA%\claude-edge-window-mode\<version>` | Where to write the patched copy |
 | `-SidebarPersist` | off (window mode) | Use sidebar-persist mode instead of window mode |
+| `-SettingsPage` | off | Build the runtime settings-page variant (UI to switch modes live) |
 | `-WindowWidth` / `-WindowHeight` | 500 × 768 | Popup window size (window mode only) |
 | `-HideRiskBanner` | off | Suppress the persistent "HIGH RISK" banner in skip-permissions mode (see below) |
 | `-Force` | off | Overwrite an existing output folder |
@@ -117,6 +127,17 @@ and the group manager's `findGroupByTab`).
 A single change: every per-tab `sidePanel.setOptions({tabId, path, enabled})` becomes a
 global `sidePanel.setOptions({path, enabled})` — the `tabId` key is dropped, the `?tabId=`
 in the path is kept. The stock click handler is left untouched. That's the whole fix.
+
+**Settings-page mode (`-SettingsPage`):**
+
+Adds `agw-settings.html` + `agw-settings.js` (our files), a `contextMenus` permission, and
+a context-menu item on the Claude icon that opens the page. The stock click handler is
+neutralized and replaced by a unified one that reads `agwSettings` from
+`chrome.storage.local` on each click and opens a window *or* a globally-enabled side panel
+accordingly. Window size comes from the stored prefs; the HIGH RISK banner is gated on an
+`agwHideBanner` URL param (race-free). Note: **Anthropic removed the HIGH RISK banner
+upstream around v1.0.80**, so on current versions that toggle is a no-op (the patcher tells
+you) — it stays for older versions.
 
 If discovery/anchors fail after an extension update, the script says so — see
 [MANUAL.md](MANUAL.md) to patch by hand, and please open an issue.
