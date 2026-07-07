@@ -8,6 +8,37 @@ store's integrity data and blocks loading edited files).
 The bundle is minified to one line; a formatter (Prettier, Notepad++ JSTool, etc.)
 makes it readable. Formatting doesn't affect behavior.
 
+There are two independent fixes; apply **one**. Sidebar-persist is a single edit and is
+the easier one to do by hand.
+
+---
+
+# Sidebar-persist mode (one edit)
+
+Keep the native docked side panel but stop Edge from closing it on tab switch.
+
+Search for `sidePanel.setOptions(`. You'll find one or more per-tab enable calls (v1.0.79
+has two):
+
+```js
+chrome.sidePanel.setOptions({tabId:t,path:`sidepanel.html?tabId=${encodeURIComponent(t)}`,enabled:!0})
+```
+
+Delete the `tabId:<var>,` part from **each** such call so the panel is enabled globally
+instead of per-tab — but leave `?tabId=` inside the path string alone:
+
+```js
+chrome.sidePanel.setOptions({path:`sidepanel.html?tabId=${encodeURIComponent(t)}`,enabled:!0})
+```
+
+Leave the matching `chrome.sidePanel.open({tabId:t})` calls untouched. That's the entire
+fix: every tab now has the panel enabled, so Edge never closes it on switch, and the
+`?tabId=` in the path keeps the session bound to its tab. Nothing else changes.
+
+---
+
+# Window mode
+
 ## 1. Find the minified aliases
 
 Identifier names change every release. Recover them from the scheduled-task window-mode
@@ -92,6 +123,9 @@ the tab you clicked from.
 
 ## Sanity checks if something breaks
 
+- **Sidebar-persist:** panel still closes on tab switch → you missed one `setOptions` call
+  (v1.0.79 has two), or you removed `tabId` from the *path* instead of just the options
+  object. The path must still contain `?tabId=`.
 - Open the service worker console from `edge://extensions` (the "service worker" link)
   and look for `[claude-edge-window-mode]` errors.
 - `sidePanel.open() may only be called in response to a user gesture` — you edited the

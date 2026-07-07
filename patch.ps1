@@ -1,22 +1,27 @@
 <#
 .SYNOPSIS
-  Patches your own locally-obtained copy of the "Claude in Chrome" extension so it
-  opens in a persistent popup window instead of the per-tab side panel that
-  Microsoft Edge closes on every tab switch (anthropics/claude-code#30873).
+  Patches your own locally-obtained copy of the "Claude in Chrome" extension to fix
+  the side panel closing on every tab switch in Microsoft Edge
+  (anthropics/claude-code#30873). Two modes: window mode (default) and
+  sidebar-persist (-SidebarPersist).
 
 .DESCRIPTION
-  By default the script downloads the current extension version from Google's
-  official Chrome Web Store update endpoint (the same place your browser gets it),
-  extracts it, and applies three small edits to the service worker:
+  The script downloads the current extension version from Google's official Chrome
+  Web Store update endpoint (the same place your browser gets it), extracts it, and
+  patches the service worker. Pick one of two fixes:
 
-    1. Neutralizes the existing action-icon click handler.
-    2. Registers a new handler that opens the extension's own built-in window
-       mode (sidepanel.html?mode=window) bound to the clicked tab.
-    3. Disables openPanelOnActionClick defensively.
+  WINDOW MODE (default): opens Claude in the extension's own built-in window mode
+  (sidepanel.html?mode=window) bound to the clicked tab, instead of the side panel.
+  Detached, always visible, and supports multiple parallel sessions on different
+  tabs. Uses the TARGET_TAB_ID storage path the extension already ships for its
+  scheduled-task window mode.
 
-  The window-mode code path and its TARGET_TAB_ID storage fallback already exist
-  in the shipped extension (used internally for scheduled tasks); this patch just
-  wires the action icon to it. No functionality is added that Anthropic didn't ship.
+  SIDEBAR-PERSIST MODE (-SidebarPersist): keeps the native docked side panel but
+  enables it globally (removes the per-tab tabId key from setOptions) so Edge stops
+  closing it on tab switch. The session stays bound to the tab it was opened on.
+
+  This repository contains no Anthropic code. The script modifies a copy that YOU
+  obtain, on YOUR machine, for your own use.
 
   This repository contains no Anthropic code. The script modifies a copy that YOU
   obtain, on YOUR machine, for your own use.
@@ -31,15 +36,25 @@
 
 .PARAMETER WindowWidth
 .PARAMETER WindowHeight
-  Size of the Claude popup window. Default 500x768.
+  Size of the Claude popup window in window mode. Default 500x768. Ignored with
+  -SidebarPersist.
+
+.PARAMETER SidebarPersist
+  Use sidebar-persist mode instead of window mode: keep the native docked side panel
+  but stop Edge from closing it on tab switch.
+
+.PARAMETER HideRiskBanner
+  Suppress the persistent "HIGH RISK" banner shown in skip-all-permissions mode.
+  Off by default. See README.
 
 .PARAMETER Force
   Overwrite an existing output folder.
 
 .EXAMPLE
   ./patch.ps1
+  ./patch.ps1 -SidebarPersist
   ./patch.ps1 -SourcePath "C:\path\to\extracted\extension"
-  ./patch.ps1 -WindowWidth 560 -WindowHeight 900 -Force
+  ./patch.ps1 -WindowWidth 560 -WindowHeight 900 -HideRiskBanner -Force
 #>
 [CmdletBinding()]
 param(
@@ -47,13 +62,14 @@ param(
     [string]$OutputPath,
     [int]$WindowWidth = 500,
     [int]$WindowHeight = 768,
+    [switch]$SidebarPersist,
     [switch]$HideRiskBanner,
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
 $ExtensionId = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'
-$Marker = 'AGW_EDGE_WINDOW_MODE'
+$Marker = if ($SidebarPersist) { 'AGW_SIDEBAR_PERSIST' } else { 'AGW_EDGE_WINDOW_MODE' }
 
 function Fail($msg) {
     Write-Host ""
@@ -137,6 +153,28 @@ try {
         exit 0
     }
 
+    if ($SidebarPersist) {
+        # --- Sidebar-persist mode (alternative to the default window mode) -------
+        # Edge closes the side panel on tab switch because the extension enables it
+        # per-tab:
+        #   chrome.sidePanel.setOptions({tabId:X, path:`sidepanel.html?tabId=${X}`, enabled:true})
+        # Dropping the tabId KEY (while keeping tabId inside the path string) enables
+        # the panel GLOBALLY, so every tab has it enabled and Edge never lands on a
+        # disabled tab -> the panel stays open. The session stays bound to the tab it
+        # was opened on via the path's ?tabId=, so the conversation is not lost.
+        $rx = [regex]'chrome\.sidePanel\.setOptions\(\{\s*tabId\s*:\s*[A-Za-z_$][\w$]*\s*,\s*path\s*:'
+        $hits = $rx.Matches($sw).Count
+        if ($hits -lt 1) {
+            Fail "Could not find a per-tab sidePanel.setOptions({tabId,path,...}) call to globalize. See MANUAL.md."
+        }
+        $sw = $rx.Replace($sw, 'chrome.sidePanel.setOptions({path:')
+        Write-Host "Globalized $hits per-tab side-panel setOptions call(s)."
+        $sw = $sw + "`n/*$Marker v1 - sidebar-persist patch for Microsoft Edge (anthropics/claude-code#30873)." +
+            " Side panel enabled globally (tabId key removed from setOptions) so it survives tab" +
+            " switches; session stays bound to its original tab via the path's ?tabId=.*/`n"
+        [IO.File]::WriteAllText($swPath, $sw)
+    }
+    else {
     # --- 4. Discover minified aliases -------------------------------------------
     # The scheduled-task code path already does exactly what we need:
     #   await y(I.TARGET_TAB_ID, tabId)   -> y = storage setter, I = keys namespace
@@ -200,6 +238,7 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
 
     $sw = $sw + $payload
     [IO.File]::WriteAllText($swPath, $sw)
+    }
 
     # --- 6b. Optionally hide the HIGH RISK banner (sidepanel) --------------------
     # That banner is not a per-session danger classifier — it renders purely from
@@ -237,15 +276,22 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
     Write-Host "Patched successfully." -ForegroundColor Green
     Write-Host ""
     Write-Host "  Extension version : $version"
+    Write-Host "  Mode              : $(if ($SidebarPersist) { 'sidebar-persist' } else { 'window' })"
     Write-Host "  Load-unpacked dir : $OutputPath"
     Write-Host ""
     Write-Host "Next steps in Edge:"
     Write-Host "  1. Open edge://extensions and enable Developer mode."
     Write-Host "  2. Disable (or remove) the store-installed Claude extension."
     Write-Host "  3. Click 'Load unpacked' and select the folder above."
-    Write-Host "  4. Click the Claude toolbar icon on any tab: Claude opens in its own window."
-    Write-Host ""
-    Write-Host "Tip: PowerToys 'Always On Top' (Win+Ctrl+T) keeps the Claude window visible."
+    if ($SidebarPersist) {
+        Write-Host "  4. Click the Claude toolbar icon: the side panel opens and now stays open"
+        Write-Host "     across tab switches and new tabs (it stays bound to its original tab)."
+    }
+    else {
+        Write-Host "  4. Click the Claude toolbar icon on any tab: Claude opens in its own window."
+        Write-Host ""
+        Write-Host "Tip: PowerToys 'Always On Top' (Win+Ctrl+T) keeps the Claude window visible."
+    }
 }
 finally {
     if (Test-Path $workDir) { Remove-Item $workDir -Recurse -Force -ErrorAction SilentlyContinue }

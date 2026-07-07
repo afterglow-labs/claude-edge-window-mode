@@ -1,14 +1,19 @@
-# Claude on Edge — window-mode patch
+# Claude on Edge — tab-switch fix
 
 Unofficial workaround for [anthropics/claude-code#30873](https://github.com/anthropics/claude-code/issues/30873):
 in Microsoft Edge, the **Claude in Chrome** extension's side panel closes every time you
 switch or open a tab, killing your session and conversation history.
 
-This patch makes the Claude toolbar icon open Claude in its **own persistent window**
-instead of the side panel. The window survives tab switches, new tabs, and minimizing —
-the session never disconnects.
+The patcher offers **two fixes** — pick whichever you prefer:
 
-![window mode](https://img.shields.io/badge/status-working%20on%20v1.0.79-brightgreen)
+- **Window mode (default):** the toolbar icon opens Claude in its own persistent
+  window instead of the side panel. Detached, always visible, survives tab switches and
+  minimize, and lets you run multiple sessions on different tabs at once.
+- **Sidebar-persist mode (`-SidebarPersist`):** keeps the native docked side panel but
+  stops Edge from closing it on tab switch. The session stays bound to the tab you opened
+  it on.
+
+![status](https://img.shields.io/badge/status-working%20on%20v1.0.79-brightgreen)
 
 ## Why a patch instead of a PR
 
@@ -26,11 +31,19 @@ Edge (and Chrome) hard-block that:
 Error: `sidePanel.open()` may only be called in response to a user gesture.
 ```
 
-Tab activation isn't a user gesture, so the per-tab side panel model can't be rescued
-from inside the extension. But the extension already ships a full **window mode**
-(`sidepanel.html?mode=window`, used internally for scheduled tasks) with a storage-based
-tab binding (`TARGET_TAB_ID`). The patch simply wires the toolbar icon to that existing
-code path.
+Tab activation isn't a user gesture, so you can't *re-open* the panel on switch. Two
+things do work, though — the patcher's two modes:
+
+- **Sidebar-persist:** the panel closes on switch only because the extension enables it
+  *per-tab* (`setOptions({tabId, path, enabled})`). Enabling it **globally** instead —
+  dropping the `tabId` key while keeping `tabId` inside the `path` — means every tab has
+  the panel enabled, so Edge never closes it. No re-opening, no user gesture needed. (The
+  earlier thinking that this needs a full sidepanel rewrite was wrong: only the `tabId`
+  *key* in the `setOptions` call is dropped, not the `?tabId=` in the URL, so the panel
+  code still finds its tab.)
+- **Window mode:** the extension already ships a full window mode
+  (`sidepanel.html?mode=window`, used internally for scheduled tasks) with a storage-based
+  tab binding (`TARGET_TAB_ID`). The patch wires the toolbar icon to that existing path.
 
 ## Usage
 
@@ -39,6 +52,8 @@ git clone https://github.com/afterglow-labs/claude-edge-window-mode
 cd claude-edge-window-mode
 ./patch.ps1
 ```
+
+Add `-SidebarPersist` for the docked-panel fix instead of a window: `./patch.ps1 -SidebarPersist`.
 
 The script:
 
@@ -64,7 +79,8 @@ Sign in and connect as usual. Tip: [PowerToys](https://learn.microsoft.com/en-us
 |---|---|---|
 | `-SourcePath` | (download) | Patch a local extracted extension folder instead of downloading |
 | `-OutputPath` | `%LOCALAPPDATA%\claude-edge-window-mode\<version>` | Where to write the patched copy |
-| `-WindowWidth` / `-WindowHeight` | 500 × 768 | Popup window size |
+| `-SidebarPersist` | off (window mode) | Use sidebar-persist mode instead of window mode |
+| `-WindowWidth` / `-WindowHeight` | 500 × 768 | Popup window size (window mode only) |
 | `-HideRiskBanner` | off | Suppress the persistent "HIGH RISK" banner in skip-permissions mode (see below) |
 | `-Force` | off | Overwrite an existing output folder |
 
@@ -80,7 +96,9 @@ Only use it if you understand and accept what skip-permissions mode does.
 
 ## What the patch does
 
-Three edits to `assets/service-worker.ts-<hash>.js`:
+All edits are to `assets/service-worker.ts-<hash>.js`.
+
+**Window mode (default):**
 
 1. **Neutralizes the stock click handler** — the `chrome.action.onClicked.addListener(...)`
    registration is swapped for a no-op, leaving the original handler code untouched.
@@ -92,20 +110,31 @@ Three edits to `assets/service-worker.ts-<hash>.js`:
 
 Minified identifier names change every release, so the script *discovers* them from the
 code itself (the scheduled-task path contains a `setter(keys.TARGET_TAB_ID, tabId)` call
-and the group manager's `findGroupByTab`). If discovery fails after an extension update,
-the script says so — see [MANUAL.md](MANUAL.md) to patch by hand, and please open an issue.
+and the group manager's `findGroupByTab`).
 
-## Bonus: parallel sessions
+**Sidebar-persist mode (`-SidebarPersist`):**
 
-Each click on the Claude icon opens an independent window bound to the tab you clicked
-from. You can run multiple Claude sessions against different tabs simultaneously —
-something the side panel cannot do at all. (Don't point two windows at the same tab;
-they will interfere with each other.)
+A single change: every per-tab `sidePanel.setOptions({tabId, path, enabled})` becomes a
+global `sidePanel.setOptions({path, enabled})` — the `tabId` key is dropped, the `?tabId=`
+in the path is kept. The stock click handler is left untouched. That's the whole fix.
+
+If discovery/anchors fail after an extension update, the script says so — see
+[MANUAL.md](MANUAL.md) to patch by hand, and please open an issue.
+
+## Bonus: parallel sessions (window mode)
+
+In window mode, each click on the Claude icon opens an independent window bound to the
+tab you clicked from. You can run multiple Claude sessions against different tabs
+simultaneously — something the side panel cannot do at all. (Don't point two windows at
+the same tab; they will interfere with each other.)
 
 ## Known quirks
 
-- **Ctrl+E / Cmd+E** still triggers the legacy side-panel path (it's a separate handler).
-  Use the toolbar icon.
+- **Sidebar-persist mode** keeps the panel pinned to the tab you opened it on; it does not
+  *follow* the active tab. (Following would need a larger sidepanel patch.) Opening the
+  panel from a different tab re-binds it to that tab.
+- **Window mode:** **Ctrl+E / Cmd+E** still triggers the legacy side-panel path (it's a
+  separate handler). Use the toolbar icon.
 - Unpacked extensions don't auto-update. When Anthropic ships a new version, re-run
   `./patch.ps1` and reload.
 - Edge shows the usual "disable developer mode extensions" nag for unpacked extensions.
