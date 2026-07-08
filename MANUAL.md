@@ -148,3 +148,29 @@ side panel (`setOptions({path, enabled})` + `open`) per the stored `mode`; adds 
 manifest `permissions`. The HIGH RISK banner (removed upstream ~v1.0.80) is gated on an
 `agwHideBanner` URL param when present. See the `if ($SettingsPage)` block in `patch.ps1`
 for the exact injected code.
+
+---
+
+# Taming the agent indicator (`-TameAgentIndicator`)
+
+Two independent edits, both easy by hand:
+
+**Side-panel border** (in `assets/sidepanel-*.js`): find the auto-mode border, drawn as
+
+```js
+style:{border:"2px solid #F7CE46",borderRadius:"16px",boxSizing:"border-box"}   // yellow solid
+...strokeColor:"#31290E"...                                                      // dashed marching-ants
+```
+
+Change `#F7CE46` and `#31290E` to `transparent`. Both colors are used only here, so the
+border disappears with no structural change.
+
+**Page glow border** (in `assets/agent-visual-indicator*.js`): the content script appends
+`#claude-agent-glow-border` to `document.body`. Either prepend a hide style, or add
+`display:none;` to the front of that element's `.style.cssText` (the show-code only sets
+`opacity`, so it sticks).
+
+**Amber label** (optional, in `assets/sidepanel-*.js`): wrap the "Act without asking"
+`formatMessage(...)` in a coloured span so a subtle cue remains, e.g.
+`r=jsx("span",{style:{color:"#E0A82E"},children:i.formatMessage({...})})` — using whatever
+the minified jsx/intl vars are next to it.

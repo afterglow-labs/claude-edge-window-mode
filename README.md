@@ -62,7 +62,9 @@ cd claude-edge-window-mode
 
 Add `-SidebarPersist` for the docked-panel fix instead of a window: `./patch.ps1 -SidebarPersist`.
 Or `-SettingsPage` for a UI that switches modes on the fly (right-click the Claude icon
-after loading): `./patch.ps1 -SettingsPage`.
+after loading): `./patch.ps1 -SettingsPage`. Append `-TameAgentIndicator` to any of these
+to quiet the auto-mode border down to just an amber "Act without asking" label, e.g.
+`./patch.ps1 -SettingsPage -TameAgentIndicator`.
 
 The script:
 
@@ -92,6 +94,7 @@ Sign in and connect as usual. Tip: [PowerToys](https://learn.microsoft.com/en-us
 | `-SettingsPage` | off | Build the runtime settings-page variant (UI to switch modes live) |
 | `-WindowWidth` / `-WindowHeight` | 500 × 768 | Popup window size (window mode only) |
 | `-HideRiskBanner` | off | Suppress the persistent "HIGH RISK" banner in skip-permissions mode (see below) |
+| `-TameAgentIndicator` | off | Hide the auto-mode indicator border and tint the "Act without asking" label amber (see below) |
 | `-Force` | off | Overwrite an existing output folder |
 
 ### `-HideRiskBanner` (optional)
@@ -103,6 +106,19 @@ check (`permissionMode === "skip_all_permission_checks" && !warningDismissed`), 
 hiding it removes only the static nag, not any real-time safety signal. This flag is
 **off by default**; a clone won't silently lose the warning unless you ask for it.
 Only use it if you understand and accept what skip-permissions mode does.
+
+### `-TameAgentIndicator` (optional)
+
+In "Act without asking" (auto/agentic) mode the extension frames the side panel in a
+pulsing yellow + dashed marching-ants border, and draws a matching glow border on the
+controlled web page. This flag quiets that down to a single subtle cue: it makes the
+side-panel and page borders transparent, and tints the **"Act without asking"** toggle
+label amber so you can still tell auto mode is on at a glance. The Stop button and
+cursor indicator are left intact. Like `-HideRiskBanner`, it's **off by default** and
+composes with any mode (`-SettingsPage`, `-SidebarPersist`, or window). The border
+edits are anchored on the two indicator colors (`#F7CE46` / `#31290E`) and the label
+edit discovers the minified React vars, so both survive version bumps; if a future
+release changes the shape, the script warns and skips rather than breaking the build.
 
 ## What the patch does
 

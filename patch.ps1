@@ -54,6 +54,11 @@
   Suppress the persistent "HIGH RISK" banner shown in skip-all-permissions mode.
   Off by default. See README.
 
+.PARAMETER TameAgentIndicator
+  Quiet the auto/agentic-mode indicator: make the side-panel border and page glow
+  border transparent, and tint the "Act without asking" label amber as a subtle cue.
+  Off by default; composes with any mode. See README.
+
 .PARAMETER Force
   Overwrite an existing output folder.
 
@@ -61,6 +66,7 @@
   ./patch.ps1
   ./patch.ps1 -SidebarPersist
   ./patch.ps1 -SettingsPage
+  ./patch.ps1 -SettingsPage -TameAgentIndicator
   ./patch.ps1 -SourcePath "C:\path\to\extracted\extension"
   ./patch.ps1 -WindowWidth 560 -WindowHeight 900 -HideRiskBanner -Force
 #>
@@ -73,6 +79,7 @@ param(
     [switch]$SettingsPage,
     [switch]$SidebarPersist,
     [switch]$HideRiskBanner,
+    [switch]$TameAgentIndicator,
     [switch]$Force
 )
 
@@ -398,6 +405,98 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
         }
     }
 
+    # --- 6c. Optionally tame the auto-mode agent indicator ----------------------
+    # In "Act without asking" (skip_all_permission_checks) mode the extension draws
+    # a pulsing full-window glow border on the controlled page (agent-visual-indicator)
+    # and shows the mode label in the sidepanel. This:
+    #   (a) hides the glow border via an injected `display:none !important` style, and
+    #   (b) tints the "Act without asking" label amber as a quieter cue.
+    # The stop button and phantom cursor (different element ids) are left intact.
+    if ($TameAgentIndicator) {
+        # (a) Hide the glow border. A static !important rule beats the indicator's
+        #     inline `style.display=""`, so it never shows regardless of internals.
+        $aviFiles = @(Get-ChildItem (Join-Path $OutputPath 'assets') -Filter 'agent-visual-indicator*.js')
+        if ($aviFiles.Count -ne 1) {
+            Write-Host "WARNING: expected one assets\agent-visual-indicator*.js, found $($aviFiles.Count); skipping border hide." -ForegroundColor Yellow
+        }
+        else {
+            $aviPath = $aviFiles[0].FullName
+            $avi = [IO.File]::ReadAllText($aviPath)
+            if ($avi.Contains('AGW_HIDE_BORDER')) {
+                Write-Host "Agent glow border already hidden."
+            }
+            else {
+                # Belt-and-suspenders: (1) set display:none directly on the glow-border
+                # element's own inline cssText (the show-code only touches opacity, so this
+                # sticks and doesn't depend on any cascade), and (2) also inject a global
+                # !important style as a backstop. Targets only the outer container (the
+                # trailing "," after the id distinguishes it from ...-glow-border-inner);
+                # hiding the parent hides the inner box-shadow too.
+                $avi = [regex]::Replace($avi, '("claude-agent-glow-border",)(\w[\w$]*)(\.style\.cssText=")', '${1}${2}${3}display:none;')
+                $inject = '/*AGW_HIDE_BORDER*/(function(){try{var s=document.createElement("style");s.textContent="#claude-agent-glow-border,#claude-agent-glow-border-inner{display:none !important}";(document.head||document.documentElement||document).appendChild(s)}catch(_e){}})();'
+                [IO.File]::WriteAllText($aviPath, $inject + $avi)
+                Write-Host "Agent glow border hidden (agent-visual-indicator)." -ForegroundColor Green
+            }
+        }
+
+        # (b) Tint the "Act without asking" label amber. Discover the minified jsx
+        #     runtime var and the label assignment, then wrap the formatMessage call
+        #     in a styled <span>. Warn-and-skip (never fail) if the shape changed.
+        $spFiles2 = @(Get-ChildItem (Join-Path $OutputPath 'assets') -Filter 'sidepanel-*.js')
+        if ($spFiles2.Count -ne 1) {
+            Write-Host "WARNING: expected one assets\sidepanel-*.js, found $($spFiles2.Count); skipping label tint." -ForegroundColor Yellow
+        }
+        else {
+            $spPath2 = $spFiles2[0].FullName
+            $sp2 = [IO.File]::ReadAllText($spPath2)
+            $spChanged = $false
+
+            # (b1) Neutralize the auto-mode side-panel border. When "isActive" the panel
+            #      draws a yellow (#F7CE46) solid border plus a dark (#31290E) dashed
+            #      marching-ants overlay around itself. Both colors are used only here, so
+            #      making them transparent removes the border with zero structural change.
+            if ($sp2.Contains('border:"2px solid #F7CE46"')) {
+                $sp2 = $sp2.Replace('border:"2px solid #F7CE46"', 'border:"2px solid transparent"')
+                $sp2 = $sp2.Replace('strokeColor:"#31290E"', 'strokeColor:"transparent"')
+                $spChanged = $true
+                Write-Host "Auto-mode side-panel border neutralized (sidepanel)." -ForegroundColor Green
+            }
+            else {
+                Write-Host "Auto-mode side-panel border already neutralized (or shape changed)."
+            }
+
+            # (b2) Tint the "Act without asking" label amber as the quieter cue.
+            if ($sp2.Contains('AGW_TAME_LABEL')) {
+                Write-Host "'Act without asking' label already tinted."
+            }
+            else {
+                $jsxM = [regex]::Match($sp2, '([A-Za-z_$][\w$]*)\.jsx\("span",\{className:"text-xs"')
+                $lblM = [regex]::Match($sp2, '([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\.formatMessage\(\{defaultMessage:"Act without asking",id:"([^"]*)"\}\)')
+                if (-not $jsxM.Success -or -not $lblM.Success) {
+                    Write-Host "WARNING: could not locate the 'Act without asking' label/jsx anchors; skipping label tint. See MANUAL.md." -ForegroundColor Yellow
+                }
+                else {
+                    $jsx = $jsxM.Groups[1].Value
+                    $lvar = $lblM.Groups[1].Value
+                    $ivar = $lblM.Groups[2].Value
+                    $mid = $lblM.Groups[3].Value
+                    $orig = "$lvar=$ivar.formatMessage({defaultMessage:`"Act without asking`",id:`"$mid`"})"
+                    $repl = "$lvar=$jsx.jsx(`"span`",{className:`"AGW_TAME_LABEL`",style:{color:`"#E0A82E`"},children:$ivar.formatMessage({defaultMessage:`"Act without asking`",id:`"$mid`"})})"
+                    if (-not $sp2.Contains($orig)) {
+                        Write-Host "WARNING: 'Act without asking' assignment shape changed; skipping label tint. See MANUAL.md." -ForegroundColor Yellow
+                    }
+                    else {
+                        $sp2 = $sp2.Replace($orig, $repl)
+                        $spChanged = $true
+                        Write-Host "'Act without asking' label tinted amber (sidepanel)." -ForegroundColor Green
+                    }
+                }
+            }
+
+            if ($spChanged) { [IO.File]::WriteAllText($spPath2, $sp2) }
+        }
+    }
+
     # --- 7. Done ------------------------------------------------------------------
 
     Write-Host ""
@@ -405,6 +504,7 @@ await __SETTER__(__KEYS__.TARGET_TAB_ID,__agwTabId);await chrome.windows.create(
     Write-Host ""
     Write-Host "  Extension version : $version"
     Write-Host "  Mode              : $(if ($SettingsPage) { 'settings-page' } elseif ($SidebarPersist) { 'sidebar-persist' } else { 'window' })"
+    if ($TameAgentIndicator) { Write-Host "  Agent indicator   : tamed (glow border hidden, 'Act without asking' amber)" }
     Write-Host "  Load-unpacked dir : $OutputPath"
     Write-Host ""
     Write-Host "Next steps in Edge:"
